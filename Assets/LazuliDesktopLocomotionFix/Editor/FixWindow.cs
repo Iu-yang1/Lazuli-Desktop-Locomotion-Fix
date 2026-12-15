@@ -15,13 +15,12 @@ namespace LazuliDesktopLocomotionFix
         private const string OutputRoot = "Assets/LazuliDesktopLocomotionFixGenerated";
         private const string ManifestName = "restore.json";
 
-        // Exact v2.2.x -> v2.0.2 references; no third-party animation data.
+        // Movement-only v2.2.x -> v2.0.2 SDK references. Both versions use a vendor-owned idle clip.
         private static readonly Dictionary<string, string> ProxyGuids = new Dictionary<string, string>
         {
             {"3ecbdff424c523e4ca65501edf73e39f", "23dba0ec7d8ff8443bdfe3434c6b3130"},
             {"3f1a4393129083341bc4e165f9fb350a", "b6d456f2ed810364ebe3be917824b2e7"},
             {"6409d194e71bf6446abf06300bf1ffc6", "37dab4a2c63deb643bc9de4da0d212ed"},
-            {"32ea2e8db13d01e46bbf0c8a5d8b3866", "f8b11175c3e229f49bbd6a7d6d62200b"},
             {"070da9e2ec073f84c98465dfce13ac94", "3f5e872b50a268c41a98ee9d299d2153"},
             {"156b40e9e17ea594fad24f9dcb4c5075", "918c44c9b072e6549b41f11912f44876"},
             {"45a2196786d23c744a7e9a83d353d5b6", "e8f272970e172914e8e134af1a1a337e"},
@@ -31,6 +30,8 @@ namespace LazuliDesktopLocomotionFix
             {"2c84fc67ec2766b4b8ecb6f852693c73", "7f5045c3393abd04083addcb73707c1b"},
             {"e2ea9b84991aa204d84f9ab2fb469b81", "83bb232deb6e1f345abe776aa2ea85ce"},
         };
+
+        private const string StockIdleGuid = "32ea2e8db13d01e46bbf0c8a5d8b3866";
 
         [Serializable]
         private sealed class RestoreManifest
@@ -44,10 +45,9 @@ namespace LazuliDesktopLocomotionFix
             public AnimatorController controller;
             public BlendTree standing;
             public readonly Dictionary<int, AnimationClip> children = new Dictionary<int, AnimationClip>();
-            public AnimationClip restoreTracking;
             public readonly List<string> lines = new List<string>();
             public int missing;
-            public int Count => children.Count + (restoreTracking != null ? 1 : 0);
+            public int Count => children.Count;
         }
 
         private VRCAvatarDescriptor avatar;
@@ -145,6 +145,11 @@ namespace LazuliDesktopLocomotionFix
 
         private static AnimationClip Replacement(Motion motion, Plan plan, string location)
         {
+            if (motion is AnimationClip idle && GuidOf(idle) == StockIdleGuid)
+            {
+                plan.lines.Add(location + ": preserved vendor idle (" + idle.name + ")");
+                return null;
+            }
             if (!(motion is AnimationClip clip) || !ProxyGuids.TryGetValue(GuidOf(clip), out var guid))
             {
                 plan.lines.Add(location + ": unchanged (" + (motion != null ? motion.name : "missing motion") + ")");
@@ -187,7 +192,7 @@ namespace LazuliDesktopLocomotionFix
                 var clip = Replacement(children[i].motion, plan, "Standing[" + i + "]");
                 if (clip != null) plan.children.Add(i, clip);
             }
-            plan.restoreTracking = Replacement(restore.motion, plan, "RestoreTracking");
+            plan.lines.Add("RestoreTracking: preserved (" + (restore.motion != null ? restore.motion.name : "no motion") + ")");
             return plan;
         }
 
@@ -195,7 +200,7 @@ namespace LazuliDesktopLocomotionFix
         {
             return "Base: " + AssetDatabase.GetAssetPath(plan.controller) +
                 "\nStanding replacements: " + plan.children.Count +
-                "\nRestoreTracking replacement: " + (plan.restoreTracking != null ? 1 : 0) +
+                "\nRestoreTracking replacement: 0 (preserved)" +
                 "\nUnresolved motions: " + plan.missing + "\n\n" + string.Join("\n", plan.lines);
         }
 
@@ -245,7 +250,8 @@ namespace LazuliDesktopLocomotionFix
                 if (standing == null || restore == null ||
                     AssetDatabase.GetAssetPath(standing) != controllerPath ||
                     AssetDatabase.GetAssetPath(restore) != controllerPath ||
-                    standing.motion != plan.standing)
+                    standing.motion != plan.standing ||
+                    restore.motion != State(original, "RestoreTracking").motion)
                     throw new InvalidOperationException("Copied controller does not preserve independent state references.");
                 var children = tree.children;
                 foreach (var entry in plan.children)
@@ -256,10 +262,8 @@ namespace LazuliDesktopLocomotionFix
                 }
                 tree.children = children;
                 standing.motion = tree;
-                if (plan.restoreTracking != null) restore.motion = plan.restoreTracking;
                 EditorUtility.SetDirty(tree);
                 EditorUtility.SetDirty(standing);
-                EditorUtility.SetDirty(restore);
                 EditorUtility.SetDirty(copy);
                 AssetDatabase.SaveAssetIfDirty(tree);
                 AssetDatabase.SaveAssetIfDirty(copy);

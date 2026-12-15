@@ -38,6 +38,12 @@ def load(path):
 def verify(old, mid, new):
     pairs = dict(mapping())
     counts = {}
+    old_idle = old["Lazuli_Stand_Still.anim"][0]
+    new_idle = new["Lazuli_Stand_Still.anim"][0]
+    assert old_idle == "f8b11175c3e229f49bbd6a7d6d62200b"
+    assert new_idle == "32ea2e8db13d01e46bbf0c8a5d8b3866"
+    assert new_idle not in pairs and old_idle not in pairs.values()
+    assert not (set(pairs.values()) & {guid for guid, _ in old.values()}), "A mapped proxy is actually a vendor animation"
     for name in TARGETS:
         before, after = old[name][1], new[name][1]
         assert mid[name][1] == after, name + ": 2.2.x mismatch"
@@ -47,12 +53,16 @@ def verify(old, mid, new):
                 return match[0]
             counts[name] = counts.get(name, 0) + 1
             return match[1] + pairs[guid].encode() + match[3]
-        assert MOTION.sub(substitute, after) == before, name + ": unexpected delta"
-    assert counts == {"Lazuli_StandingLocomotion.asset": 18, "Lazuli_LocomotionLayer.controller": 1}, counts
+        patched = MOTION.sub(substitute, after)
+        # Normalize vendor idle identity for comparison only; the actual fix preserves it.
+        normalized_old = before.replace(old_idle.encode(), new_idle.encode())
+        assert patched == normalized_old, name + ": unexpected delta"
+        assert patched.count(new_idle.encode()) == after.count(new_idle.encode()), name + ": idle changed"
+    assert counts == {"Lazuli_StandingLocomotion.asset": 17}, counts
     for guid in pairs:
         clips = [content for asset_guid, content in new.values() if asset_guid == guid]
         assert len(clips) == 1 and re.search(rb"(?m)^    m_StopTime: 0\r?$", clips[0]), guid
-    print("Verified: 18 Standing + 1 RestoreTracking, 12 static clips; crouch/prone unchanged.")
+    print("Verified: 17 Standing movement nodes, 11 static clips; vendor idle, RestoreTracking, crouch/prone preserved.")
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:
