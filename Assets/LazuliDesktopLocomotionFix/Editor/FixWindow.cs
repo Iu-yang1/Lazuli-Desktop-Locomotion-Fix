@@ -31,7 +31,7 @@ namespace LazuliDesktopLocomotionFix
             {"e2ea9b84991aa204d84f9ab2fb469b81", "83bb232deb6e1f345abe776aa2ea85ce"},
         };
 
-        private const string Version = "0.2.0";
+        private const string Version = "1.0.0";
         private const string StockIdleGuid = "32ea2e8db13d01e46bbf0c8a5d8b3866";
         private const string CrouchMoveGuid = "1d98b40c4a2fe6d4a957c6ee3f55e457";
         private const string ProneMoveGuid = "292039dd268ee8846a99b5b2ff7670e0";

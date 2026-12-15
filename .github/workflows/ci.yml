@@ -21,3 +21,31 @@ jobs:
           name: Lazuli-Desktop-Locomotion-Fix
           path: dist/*.unitypackage
           if-no-files-found: error
+  publish-v1:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: static-and-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-v1.0.0
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Lazuli-Desktop-Locomotion-Fix
+          path: dist
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v1.0.0
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$RELEASE_TAG already published; leaving it untouched."
+            exit 0
+          fi
+          grep -F 'Version = "1.0.0"' Assets/LazuliDesktopLocomotionFix/Editor/FixWindow.cs
+          sha256sum dist/Lazuli-Desktop-Locomotion-Fix.unitypackage | sed 's@dist/@@' > dist/SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" dist/Lazuli-Desktop-Locomotion-Fix.unitypackage dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lazuli Desktop Locomotion Fix v1.0.0" --notes-file RELEASE_NOTES.md --latest
