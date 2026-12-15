@@ -31,7 +31,31 @@ namespace LazuliDesktopLocomotionFix
             {"e2ea9b84991aa204d84f9ab2fb469b81", "83bb232deb6e1f345abe776aa2ea85ce"},
         };
 
+        private const string Version = "0.2.0";
         private const string StockIdleGuid = "32ea2e8db13d01e46bbf0c8a5d8b3866";
+        private const string CrouchMoveGuid = "1d98b40c4a2fe6d4a957c6ee3f55e457";
+        private const string ProneMoveGuid = "292039dd268ee8846a99b5b2ff7670e0";
+
+        // Direction-specific SDK clips. The existing negative playback rate
+        // for backward movement, mirroring, and blend coordinates are retained.
+        private static readonly string[] CrouchProxies = {
+            "3457094102e371c42a1dc43cd659accf", // forward (also reversed for backward)
+            "8466eec7b1f616648a737ed487def1f0", // lateral
+            "1aa8b70341eb1a548819ab2de0a3dd15", // forward diagonal
+            "5ea269fcea5866f46a7acd87566ae0a1", // backward diagonal
+        };
+        private static readonly string[] ProneProxies = {
+            "6c9ee9cc637173d49b2993bca08c631a", // forward (also reversed for backward)
+            "116d68f15e1f2f1498404645567c69d6", // lateral
+        };
+        private static readonly string[] TreeStates = { "Standing", "Crouching", "Prone" };
+
+        private sealed class TreePlan
+        {
+            public string state;
+            public BlendTree tree;
+            public readonly Dictionary<int, AnimationClip> children = new Dictionary<int, AnimationClip>();
+        }
 
         [Serializable]
         private sealed class RestoreManifest
@@ -43,11 +67,10 @@ namespace LazuliDesktopLocomotionFix
         private sealed class Plan
         {
             public AnimatorController controller;
-            public BlendTree standing;
-            public readonly Dictionary<int, AnimationClip> children = new Dictionary<int, AnimationClip>();
+            public readonly List<TreePlan> trees = new List<TreePlan>();
             public readonly List<string> lines = new List<string>();
             public int missing;
-            public int Count => children.Count;
+            public int Count => trees.Sum(t => t.children.Count);
         }
 
         private VRCAvatarDescriptor avatar;
@@ -69,9 +92,9 @@ namespace LazuliDesktopLocomotionFix
         private void OnGUI()
         {
             chinese = EditorGUILayout.ToggleLeft("中文 / Chinese", chinese);
-            EditorGUILayout.LabelField("Lazuli Desktop Locomotion Fix", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox(T("仅修复 Base 层已知的站立移动回归。不会修改 FX、面捕或原厂资源。请在 Hierarchy 中选择 Avatar。",
-                "Repairs only the known standing locomotion regression in Base. Select an avatar in the Hierarchy; original assets and face tracking are preserved."), MessageType.Info);
+            EditorGUILayout.LabelField("Lazuli Desktop Locomotion Fix v" + Version, EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(T("修复站立、蹲姿及匍匐移动。支持直接升级已生成的 Base。不会修改 FX、面捕或原厂资源。",
+                "Repairs standing, crouching and prone movement; upgrades previously generated Base controllers. Original assets and face tracking are preserved."), MessageType.Info);
             avatar = (VRCAvatarDescriptor)EditorGUILayout.ObjectField(T("目标 Avatar", "Avatar"), avatar, typeof(VRCAvatarDescriptor), true);
             if (GUILayout.Button(T("使用 Hierarchy 当前选择", "Use Hierarchy selection")))
                 avatar = Selection.activeGameObject == null ? null : Selection.activeGameObject.GetComponentInParent<VRCAvatarDescriptor>(true);
@@ -143,26 +166,53 @@ namespace LazuliDesktopLocomotionFix
                 ? guid : "";
         }
 
-        private static AnimationClip Replacement(Motion motion, Plan plan, string location)
+        private static string LowPostureProxy(string state, ChildMotion child)
         {
-            if (motion is AnimationClip idle && GuidOf(idle) == StockIdleGuid)
+            var guid = GuidOf(child.motion);
+            var x = Mathf.Abs(child.position.x);
+            var z = child.position.y;
+            bool lateral = x > 0.0001f;
+            bool longitudinal = Mathf.Abs(z) > 0.0001f;
+            if (!lateral && !longitudinal) return null;
+            if (state == "Crouching" && guid == CrouchMoveGuid)
+                return CrouchProxies[!lateral ? 0 : !longitudinal ? 1 : z > 0 ? 2 : 3];
+            if (state == "Prone" && guid == ProneMoveGuid)
+                return ProneProxies[lateral && !longitudinal ? 1 : 0];
+            return null;
+        }
+
+        private static AnimationClip Replacement(ChildMotion child, Plan plan, string state, int index)
+        {
+            var motion = child.motion;
+            var location = state + "[" + index + "]";
+            if (motion == null)
             {
-                plan.lines.Add(location + ": preserved vendor idle (" + idle.name + ")");
+                plan.missing++;
+                plan.lines.Add(location + ": missing motion");
                 return null;
             }
-            if (!(motion is AnimationClip clip) || !ProxyGuids.TryGetValue(GuidOf(clip), out var guid))
+            if (!(motion is AnimationClip clip))
             {
-                plan.lines.Add(location + ": unchanged (" + (motion != null ? motion.name : "missing motion") + ")");
-                if (motion == null) plan.missing++;
+                plan.lines.Add(location + ": unchanged (" + motion.name + ")");
                 return null;
             }
-            if (clip.length > 0.001f)
+            if (child.position.sqrMagnitude < 0.00000001f || GuidOf(clip) == StockIdleGuid)
             {
-                plan.lines.Add(location + ": unchanged (custom animated clip " + clip.name + ")");
+                plan.lines.Add(location + ": preserved vendor idle (" + clip.name + ")");
+                return null;
+            }
+            string guid;
+            if (state == "Standing")
+                ProxyGuids.TryGetValue(GuidOf(clip), out guid);
+            else
+                guid = LowPostureProxy(state, child);
+            if (string.IsNullOrEmpty(guid) || clip.length > 0.001f)
+            {
+                plan.lines.Add(location + ": unchanged (" + clip.name + ")");
                 return null;
             }
             var path = AssetDatabase.GUIDToAssetPath(guid);
-            var proxy = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+            var proxy = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
             if (proxy == null || !proxy.name.StartsWith("proxy_", StringComparison.Ordinal))
             {
                 plan.missing++;
@@ -173,33 +223,40 @@ namespace LazuliDesktopLocomotionFix
             return proxy;
         }
 
+        private static bool IsGenerated(AnimatorController controller)
+        {
+            return AssetDatabase.GetAssetPath(controller).StartsWith(OutputRoot + "/", StringComparison.Ordinal);
+        }
+
         private static Plan Analyze(AnimatorController controller)
         {
-            if (AssetDatabase.GetAssetPath(controller).StartsWith(OutputRoot + "/", StringComparison.Ordinal))
-                throw new InvalidOperationException("This Base is already generated. Restore it before applying again.");
             var plan = new Plan { controller = controller };
-            var standing = State(controller, "Standing");
-            var restore = State(controller, "RestoreTracking");
-            plan.standing = standing != null ? standing.motion as BlendTree : null;
-            if (plan.standing == null || plan.standing.name != "Lazuli_StandingLocomotion" ||
-                !AssetDatabase.IsMainAsset(plan.standing))
-                throw new InvalidOperationException("Expected the standalone Lazuli_StandingLocomotion BlendTree.");
-            if (restore == null)
-                throw new InvalidOperationException("Expected the Lazuli RestoreTracking state.");
-            var children = plan.standing.children;
-            for (int i = 0; i < children.Length; i++)
+            foreach (var stateName in TreeStates)
             {
-                var clip = Replacement(children[i].motion, plan, "Standing[" + i + "]");
-                if (clip != null) plan.children.Add(i, clip);
+                var state = State(controller, stateName);
+                var tree = state != null ? state.motion as BlendTree : null;
+                if (tree == null || tree.name != "Lazuli_" + stateName + "Locomotion" ||
+                    !AssetDatabase.IsMainAsset(tree))
+                    throw new InvalidOperationException("Expected standalone Lazuli_" + stateName + "Locomotion BlendTree.");
+                var treePlan = new TreePlan { state = stateName, tree = tree };
+                var children = tree.children;
+                for (int i = 0; i < children.Length; i++)
+                {
+                    var clip = Replacement(children[i], plan, stateName, i);
+                    if (clip != null) treePlan.children.Add(i, clip);
+                }
+                plan.trees.Add(treePlan);
             }
+            var restore = State(controller, "RestoreTracking");
+            if (restore == null) throw new InvalidOperationException("Expected the Lazuli RestoreTracking state.");
             plan.lines.Add("RestoreTracking: preserved (" + (restore.motion != null ? restore.motion.name : "no motion") + ")");
             return plan;
         }
 
         private static string Format(Plan plan)
         {
-            return "Base: " + AssetDatabase.GetAssetPath(plan.controller) +
-                "\nStanding replacements: " + plan.children.Count +
+            return "Tool version: " + Version + "\nBase: " + AssetDatabase.GetAssetPath(plan.controller) +
+                "\n" + string.Join("\n", plan.trees.Select(t => t.state + " replacements: " + t.children.Count)) +
                 "\nRestoreTracking replacement: 0 (preserved)" +
                 "\nUnresolved motions: " + plan.missing + "\n\n" + string.Join("\n", plan.lines);
         }
@@ -219,53 +276,60 @@ namespace LazuliDesktopLocomotionFix
 
         private void Apply()
         {
-            var original = GetBase(avatar, out int index);
-            var plan = Analyze(original);
+            var current = GetBase(avatar, out int index);
+            var plan = Analyze(current);
             report = Format(plan);
             if (plan.missing != 0)
                 throw new InvalidOperationException("Required motions are unresolved. Install/repair the VRChat Avatars SDK and analyze again.");
             if (plan.Count == 0)
             {
-                report += "\nNo known static references to replace; no changes made.";
+                report += IsGenerated(current) ? "\nAlready applied; no changes made." : "\nNo known static references to replace; no changes made.";
                 return;
             }
+            var original = IsGenerated(current) ? ResolveOriginal(current) : current;
             if (!AssetDatabase.IsValidFolder(OutputRoot))
                 AssetDatabase.CreateFolder("Assets", "LazuliDesktopLocomotionFixGenerated");
             var folderGuid = AssetDatabase.CreateFolder(OutputRoot, "Fix_" + Guid.NewGuid().ToString("N"));
             var folder = AssetDatabase.GUIDToAssetPath(folderGuid);
             if (string.IsNullOrEmpty(folder)) throw new IOException("Cannot create output folder.");
             var controllerPath = folder + "/DesktopLocomotion.controller";
-            var treePath = folder + "/Lazuli_StandingLocomotion.asset";
             AnimatorController copy = null;
             try
             {
-                if (!AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(original), controllerPath) ||
-                    !AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(plan.standing), treePath))
-                    throw new IOException("Cannot copy source assets.");
+                if (!AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(current), controllerPath))
+                    throw new IOException("Cannot copy Base controller.");
                 copy = AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath);
-                var tree = AssetDatabase.LoadAssetAtPath<BlendTree>(treePath);
-                if (copy == null || tree == null) throw new IOException("Cannot load generated assets.");
-                var standing = State(copy, "Standing");
+                if (copy == null) throw new IOException("Cannot load generated controller.");
                 var restore = State(copy, "RestoreTracking");
-                if (standing == null || restore == null ||
-                    AssetDatabase.GetAssetPath(standing) != controllerPath ||
-                    AssetDatabase.GetAssetPath(restore) != controllerPath ||
-                    standing.motion != plan.standing ||
-                    restore.motion != State(original, "RestoreTracking").motion)
-                    throw new InvalidOperationException("Copied controller does not preserve independent state references.");
-                var children = tree.children;
-                foreach (var entry in plan.children)
+                if (restore == null || AssetDatabase.GetAssetPath(restore) != controllerPath ||
+                    restore.motion != State(current, "RestoreTracking").motion)
+                    throw new InvalidOperationException("Copied controller does not preserve RestoreTracking.");
+                foreach (var item in plan.trees)
                 {
-                    var child = children[entry.Key];
-                    child.motion = entry.Value;
-                    children[entry.Key] = child;
+                    var state = State(copy, item.state);
+                    if (state == null || AssetDatabase.GetAssetPath(state) != controllerPath ||
+                        state.motion != item.tree)
+                        throw new InvalidOperationException("Copied controller does not preserve " + item.state);
+                    if (item.children.Count == 0) continue;
+                    var treePath = folder + "/Lazuli_" + item.state + "Locomotion.asset";
+                    if (!AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(item.tree), treePath))
+                        throw new IOException("Cannot copy " + item.state + " tree.");
+                    var tree = AssetDatabase.LoadAssetAtPath<BlendTree>(treePath);
+                    if (tree == null) throw new IOException("Cannot load " + item.state + " tree.");
+                    var children = tree.children;
+                    foreach (var entry in item.children)
+                    {
+                        var child = children[entry.Key];
+                        child.motion = entry.Value;
+                        children[entry.Key] = child;
+                    }
+                    tree.children = children;
+                    state.motion = tree;
+                    EditorUtility.SetDirty(tree);
+                    EditorUtility.SetDirty(state);
+                    AssetDatabase.SaveAssetIfDirty(tree);
                 }
-                tree.children = children;
-                standing.motion = tree;
-                EditorUtility.SetDirty(tree);
-                EditorUtility.SetDirty(standing);
                 EditorUtility.SetDirty(copy);
-                AssetDatabase.SaveAssetIfDirty(tree);
                 AssetDatabase.SaveAssetIfDirty(copy);
                 var manifest = new RestoreManifest { originalGuid = GuidOf(original), generatedGuid = GuidOf(copy) };
                 File.WriteAllText(folder + "/" + ManifestName, JsonUtility.ToJson(manifest, true));
@@ -283,9 +347,8 @@ namespace LazuliDesktopLocomotionFix
             }
         }
 
-        private void Restore()
+        private static AnimatorController ResolveOriginal(AnimatorController current)
         {
-            var current = GetBase(avatar, out int index);
             var path = AssetDatabase.GetAssetPath(current);
             if (!path.StartsWith(OutputRoot + "/", StringComparison.Ordinal))
                 throw new InvalidOperationException("Current Base is not a generated controller.");
@@ -297,6 +360,15 @@ namespace LazuliDesktopLocomotionFix
                 throw new InvalidOperationException("Restore manifest does not match current Base.");
             var original = AssetDatabase.LoadAssetAtPath<AnimatorController>(AssetDatabase.GUIDToAssetPath(manifest.originalGuid));
             if (original == null) throw new IOException("Original Base controller is missing.");
+            if (IsGenerated(original))
+                throw new InvalidOperationException("Restore manifest does not refer to the original Base.");
+            return original;
+        }
+
+        private void Restore()
+        {
+            var current = GetBase(avatar, out int index);
+            var original = ResolveOriginal(current);
             Assign(avatar, index, original);
             report = "Restored: " + AssetDatabase.GetAssetPath(original) +
                 "\nSave the scene/prefab. Generated assets are retained so Undo and other avatars remain valid.";

@@ -1,21 +1,17 @@
 # Validation
 
-## Static
-Run `python -m unittest discover -s tests -v`. For private vendor ZIP regression verification run:
-
+Run `python -m unittest discover -s tests -v`. Private archives can be compared locally:
 ```sh
 python tests/verify_vendor.py "/path/Lazuli 2.0.2.zip" "/path/Lazuli.zip" "/path/Lazuli_v2.2.1.zip"
 ```
+Never upload vendor archives to CI.
 
-Vendor archives must remain local, never commit or upload them to CI.
+## User verification
+v0.1.1: forward/back/side movement, running, original idle and movement with webcam enabled passed. Facial expression recognition is separate and not confirmed.
 
-## Unity / VRChat (not yet executed)
-
-1. Import into a clean VCC 2022.3.22f1 project with Lazuli 2.2.1 and supported Avatars SDK; confirm no Console compilation errors.
-2. Select scene avatar and Analyze: stock reference count 17+0, missing=0; both vendor idle references preserved. Test 2.0.2 and confirm no replacements.
-3. Apply; inspect generated Standing tree node positions, time scales and mirror flags, compare all other playable layers and original controller hashes. Save/reopen project and verify generated references persist.
-4. Apply twice: second call must not duplicate or overwrite the generated controller. Restore, save, reopen; check original reference. Test Unity Undo after apply and restore.
-5. Build & Test, not public upload: WASD, Shift, diagonal movement, stopping, crouch, prone, jump and landing. Compare with 2.0.2. With Selfie Expression off/on verify face tracking and movement coexist. Verify existing expression menu and PhysBones.
-6. Repeat with a missing SDK proxy, an already animated customized clip, and an avatar using default Base; confirm no broken assignment and useful diagnostics.
-
-A green packaging workflow is not evidence of Unity compilation or runtime success.
+v0.2.0 pending:
+- Import into Unity; stock Analyze: 17/9/8; existing v0.1.1: 0/9/8. Missing=0.
+- Apply, save/reopen. Reanalyze 0/0/0. Reapply must report Already applied. Restore must return to original Base, not intermediate v0.1.1.
+- Inspect all blend tree settings and idle references; confirm FX, Gesture, Action unchanged.
+- Build & Test: crouch and prone forward/back/left/right/diagonal, release to idle, transitions standing-crouch-prone, then retest standing and webcam.
+- Verify no SDK missing proxies or unresolved references. Static tests do not compile Unity C# or prove client animation fidelity.

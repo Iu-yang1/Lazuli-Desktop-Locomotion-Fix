@@ -62,7 +62,15 @@ def verify(old, mid, new):
     for guid in pairs:
         clips = [content for asset_guid, content in new.values() if asset_guid == guid]
         assert len(clips) == 1 and re.search(rb"(?m)^    m_StopTime: 0\r?$", clips[0]), guid
-    print("Verified: 17 Standing movement nodes, 11 static clips; vendor idle, RestoreTracking, crouch/prone preserved.")
+    for name, clip_name, expected_count in [
+        ("Lazuli_CrouchingLocomotion.asset", "Lazuli_Crouch_Still_Move.anim", 9),
+        ("Lazuli_ProneLocomotion.asset", "Lazuli_Low_Crawl_Still_Move.anim", 8),
+    ]:
+        clip_guid, clip_data = new[clip_name]
+        assert re.search(rb"(?m)^    m_StopTime: 0\r?$", clip_data), clip_name
+        assert old[clip_name][0] == mid[clip_name][0] == clip_guid
+        assert len([m for m in MOTION.finditer(new[name][1]) if m[2].decode() == clip_guid]) == expected_count
+    print("Verified vendor baseline: 17 Standing, 9 Crouching, 8 Prone moving references; idle retained.")
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:
