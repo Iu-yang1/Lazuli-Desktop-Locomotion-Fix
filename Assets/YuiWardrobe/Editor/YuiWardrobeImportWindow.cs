@@ -235,7 +235,7 @@ namespace YuiWardrobe
             {
                 if (source.transform.parent != root.transform || source == wardrobe.gameObject ||
                     source.name == "Armature" || source.name == "Dynamics" || source.name == "Body" || source.name == "Body_Base" ||
-                    source.name.StartsWith("Lazuli_", StringComparison.Ordinal))
+                    source.GetComponentsInChildren<Renderer>(true).Length == 0)
                     throw new InvalidOperationException("请选择新导入、已适配并直接位于 Avatar 下的衣物或饰品根节点，而非原作骨骼、素体或控制对象。");
                 if (Registered(root, source)) throw new InvalidOperationException("此对象已经由衣柜开关控制。");
                 CheckPath(source.transform, root.transform);
@@ -313,6 +313,9 @@ namespace YuiWardrobe
                     EditorUtility.SetDirty(merge);
                 }
                 if (kind == Kind.Accessory) page = Category(page, group);
+                if (kind == Kind.Outfit && target.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length > 0 &&
+                    target.GetComponentsInChildren<ModularAvatarMergeArmature>(true).Length == 0)
+                    Debug.LogWarning("未检测到 MA Merge Armature；如果衣装不是已手工绑定的模型，请先完成适配。", target);
                 var item = Node(page, title);
                 Menu(item, title, VRCExpressionsMenu.Control.ControlType.Toggle, parameter, value, initial, icon);
                 Toggle(item, target, false, true);
